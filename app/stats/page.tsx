@@ -37,8 +37,15 @@ interface Cell {
   future: boolean;
 }
 
+interface Mastery {
+  totalWords: number;
+  totalMastered: number;
+  masteredAt: string[];
+}
+
 export default function StatsPage() {
   const [reviewedAt, setReviewedAt] = useState<string[] | null>(null);
+  const [mastery, setMastery] = useState<Mastery | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -49,7 +56,72 @@ export default function StatsPage() {
         setReviewedAt(data.reviewedAt ?? []);
       })
       .catch((e) => setError(e.message || "Failed to load"));
+
+    fetch("/api/mastery")
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.error) throw new Error(data.error);
+        setMastery({
+          totalWords: data.totalWords ?? 0,
+          totalMastered: data.totalMastered ?? 0,
+          masteredAt: data.masteredAt ?? [],
+        });
+      })
+      .catch(() => {
+        // Non-fatal: the calendar still renders without mastery data.
+        setMastery({ totalWords: 0, totalMastered: 0, masteredAt: [] });
+      });
   }, []);
+
+  const masteryView = useMemo(() => {
+    if (!mastery) return null;
+    const { masteredAt, totalWords, totalMastered } = mastery;
+
+    // Bucket mastered words by LOCAL week (weeks start Sunday).
+    const weekKeyOf = (ts: string) => {
+      const d = new Date(ts);
+      return ymd(addDays(d, -d.getDay()));
+    };
+    const perWeek = new Map<string, number>();
+    for (const ts of masteredAt) {
+      const k = weekKeyOf(ts);
+      perWeek.set(k, (perWeek.get(k) ?? 0) + 1);
+    }
+
+    const now = new Date();
+    const thisWeekStart = addDays(now, -now.getDay());
+    const thisWeekKey = ymd(new Date(thisWeekStart.getFullYear(), thisWeekStart.getMonth(), thisWeekStart.getDate()));
+
+    // Build a continuous run of weeks from the first mastery to this week.
+    const bars: { week: string; count: number; cumulative: number }[] = [];
+    if (masteredAt.length > 0) {
+      const firstKey = [...perWeek.keys()].sort()[0];
+      let cur = parseYmd(firstKey);
+      const end = parseYmd(thisWeekKey);
+      let cumulative = 0;
+      // Mastered words with no last_reviewed_at can't be dated; fold them into
+      // the running total so the final cumulative matches totalMastered.
+      const undated = totalMastered - masteredAt.length;
+      cumulative += Math.max(0, undated);
+      while (cur <= end) {
+        const k = ymd(cur);
+        const count = perWeek.get(k) ?? 0;
+        cumulative += count;
+        bars.push({ week: k, count, cumulative });
+        cur = addDays(cur, 7);
+      }
+    }
+
+    const thisWeek = perWeek.get(thisWeekKey) ?? 0;
+    // Rate = average new words mastered per week over the last 4 full-ish weeks.
+    const recent = bars.slice(-4);
+    const recentAvg = recent.length
+      ? recent.reduce((s, b) => s + b.count, 0) / recent.length
+      : 0;
+    const bestWeek = bars.reduce((m, b) => Math.max(m, b.count), 0);
+
+    return { bars, thisWeek, recentAvg, bestWeek, totalWords, totalMastered };
+  }, [mastery]);
 
   const { weeks, totalBatches, streak, bestBatches, goalDays, hasData } = useMemo(() => {
     const empty = {
@@ -225,6 +297,135 @@ export default function StatsPage() {
         Days are counted in your local time. Only your first answer on each card counts — repeat
         drills don&apos;t inflate it. (Conjugation practice isn&apos;t tracked here yet — vocab sessions only.)
       </p>
+
+      {/* Rate of mastering words */}
+      {masteryView && masteryView.totalMastered > 0 ? (
+        <section className="mt-10">
+          <h2 className="font-display text-3xl font-700 text-ink" style={{ fontWeight: 700 }}>
+            Words mastered 🏆
+          </h2>
+          <p className="mt-1 font-semibold text-ink/60">
+            A word is <span className="text-grape">mastered</span> once you&apos;ve nailed it both
+            ways (Spanish→English and back) and it&apos;s stuck for 60+ days. Here&apos;s how fast
+            they&apos;re sticking.
+          </p>
+
+          {/* Summary */}
+          <div className="mt-5 grid grid-cols-3 gap-3">
+            <div className="rounded-2xl bg-white p-4 text-center shadow-pop-sm">
+              <div className="font-display text-3xl font-700 text-grape" style={{ fontWeight: 700 }}>
+                {masteryView.totalMastered}
+              </div>
+              <div className="text-xs font-bold text-ink/50">
+                mastered{masteryView.totalWords > 0 ? ` of ${masteryView.totalWords}` : ""}
+              </div>
+            </div>
+            <div className="rounded-2xl bg-white p-4 text-center shadow-pop-sm">
+              <div className="font-display text-3xl font-700 text-teal-dark" style={{ fontWeight: 700 }}>
+                {masteryView.recentAvg.toFixed(1)}
+              </div>
+              <div className="text-xs font-bold text-ink/50">per week (last 4)</div>
+            </div>
+            <div className="rounded-2xl bg-white p-4 text-center shadow-pop-sm">
+              <div className="font-display text-3xl font-700 text-tang" style={{ fontWeight: 700 }}>
+                {masteryView.thisWeek}
+              </div>
+              <div className="text-xs font-bold text-ink/50">this week</div>
+            </div>
+          </div>
+
+          {/* Weekly bars + cumulative line */}
+          <div className="mt-6 rounded-3xl bg-white p-5 shadow-pop">
+            <div className="mb-3 flex items-center gap-4 text-xs font-bold text-ink/45">
+              <span className="flex items-center gap-1.5">
+                <span className="h-3 w-3 rounded bg-grape" /> new per week
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="h-2.5 w-3.5 rounded-full bg-teal" /> running total
+              </span>
+            </div>
+            <div className="overflow-x-auto pb-1">
+              {(() => {
+                const bars = masteryView.bars;
+                const STEP = 26;
+                const BAR_W = 16;
+                const CHART_H = 130;
+                const PAD_TOP = 12;
+                const usable = CHART_H - PAD_TOP;
+                const maxCount = Math.max(1, ...bars.map((b) => b.count));
+                const maxCum = Math.max(1, ...bars.map((b) => b.cumulative));
+                const W = Math.max(bars.length * STEP, STEP);
+                const linePts = bars
+                  .map((b, i) => `${i * STEP + BAR_W / 2},${CHART_H - (b.cumulative / maxCum) * usable}`)
+                  .join(" ");
+                let lastMonth = -1;
+                return (
+                  <svg width={W} height={CHART_H + 20} className="block">
+                    {bars.map((b, i) => {
+                      const h = (b.count / maxCount) * usable;
+                      const x = i * STEP;
+                      const d = parseYmd(b.week);
+                      const m = d.getMonth();
+                      const showLabel = m !== lastMonth;
+                      if (showLabel) lastMonth = m;
+                      return (
+                        <g key={b.week}>
+                          {h > 0 && (
+                            <rect
+                              x={x}
+                              y={CHART_H - h}
+                              width={BAR_W}
+                              height={h}
+                              rx={3}
+                              className="fill-grape/80"
+                            >
+                              <title>{`Week of ${b.week} — ${b.count} mastered (total ${b.cumulative})`}</title>
+                            </rect>
+                          )}
+                          {showLabel && (
+                            <text
+                              x={x + BAR_W / 2}
+                              y={CHART_H + 14}
+                              textAnchor="middle"
+                              className="fill-ink/40"
+                              style={{ fontSize: 10, fontWeight: 700 }}
+                            >
+                              {MONTHS[m]}
+                            </text>
+                          )}
+                        </g>
+                      );
+                    })}
+                    {bars.length > 1 && (
+                      <polyline
+                        points={linePts}
+                        fill="none"
+                        className="stroke-teal"
+                        strokeWidth={2.5}
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                      />
+                    )}
+                  </svg>
+                );
+              })()}
+            </div>
+            <p className="mt-2 text-xs font-semibold text-ink/40">
+              Each bar is the words you mastered that week; the line is your running total. Weeks are
+              counted in your local time.
+            </p>
+          </div>
+        </section>
+      ) : masteryView ? (
+        <section className="mt-10 rounded-3xl bg-white p-8 text-center shadow-pop">
+          <div className="text-4xl">🌱</div>
+          <p className="mt-2 font-bold text-ink/60">No words mastered yet.</p>
+          <p className="mt-1 text-sm font-semibold text-ink/50">
+            Keep reviewing — a word masters once it sticks both ways for 60+ days, and your pace will
+            show up here.
+          </p>
+        </section>
+      ) : null}
     </div>
   );
 }
