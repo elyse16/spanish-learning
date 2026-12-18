@@ -152,13 +152,20 @@ export default function ConjugateClient({
           <span className="text-teal-dark">{correct}</span> / {total} verbs perfect{" "}
           <span className="text-ink/40">({pct}%)</span>
         </p>
-        <div className="mt-6 flex justify-center gap-3">
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
           <Link
             href="/"
             className="rounded-full bg-white px-5 py-3 font-800 text-ink shadow-pop-sm ring-2 ring-ink/10"
             style={{ fontWeight: 800 }}
           >
             Dashboard
+          </Link>
+          <Link
+            href="/conjugate"
+            className="rounded-full bg-white px-5 py-3 font-800 text-ink shadow-pop-sm ring-2 ring-ink/10"
+            style={{ fontWeight: 800 }}
+          >
+            ← Conjugations
           </Link>
           <button
             onClick={() => load()}
