@@ -46,6 +46,7 @@ interface Mastery {
 export default function StatsPage() {
   const [reviewedAt, setReviewedAt] = useState<string[] | null>(null);
   const [mastery, setMastery] = useState<Mastery | null>(null);
+  const [hoverWeek, setHoverWeek] = useState<number | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -349,18 +350,26 @@ export default function StatsPage() {
                 const bars = masteryView.bars;
                 const STEP = 26;
                 const BAR_W = 16;
+                const TOP = 26; // headroom for the hover tooltip
                 const CHART_H = 130;
                 const PAD_TOP = 12;
-                const usable = CHART_H - PAD_TOP;
+                const usable = CHART_H - TOP - PAD_TOP;
+                const baseY = CHART_H; // bar baseline
                 const maxCount = Math.max(1, ...bars.map((b) => b.count));
                 const maxCum = Math.max(1, ...bars.map((b) => b.cumulative));
                 const W = Math.max(bars.length * STEP, STEP);
                 const linePts = bars
-                  .map((b, i) => `${i * STEP + BAR_W / 2},${CHART_H - (b.cumulative / maxCum) * usable}`)
+                  .map((b, i) => `${i * STEP + BAR_W / 2},${baseY - (b.cumulative / maxCum) * usable}`)
                   .join(" ");
                 let lastMonth = -1;
+                const hv = hoverWeek != null ? bars[hoverWeek] : null;
                 return (
-                  <svg width={W} height={CHART_H + 20} className="block">
+                  <svg
+                    width={W}
+                    height={CHART_H + 20}
+                    className="block"
+                    onMouseLeave={() => setHoverWeek(null)}
+                  >
                     {bars.map((b, i) => {
                       const h = (b.count / maxCount) * usable;
                       const x = i * STEP;
@@ -368,19 +377,27 @@ export default function StatsPage() {
                       const m = d.getMonth();
                       const showLabel = m !== lastMonth;
                       if (showLabel) lastMonth = m;
+                      const active = hoverWeek === i;
                       return (
                         <g key={b.week}>
+                          {active && (
+                            <rect
+                              x={x - (STEP - BAR_W) / 2}
+                              y={TOP}
+                              width={STEP}
+                              height={baseY - TOP}
+                              className="fill-ink/5"
+                            />
+                          )}
                           {h > 0 && (
                             <rect
                               x={x}
-                              y={CHART_H - h}
+                              y={baseY - h}
                               width={BAR_W}
                               height={h}
                               rx={3}
-                              className="fill-grape/80"
-                            >
-                              <title>{`Week of ${b.week} — ${b.count} mastered (total ${b.cumulative})`}</title>
-                            </rect>
+                              className={active ? "fill-grape" : "fill-grape/80"}
+                            />
                           )}
                           {showLabel && (
                             <text
@@ -393,6 +410,15 @@ export default function StatsPage() {
                               {MONTHS[m]}
                             </text>
                           )}
+                          {/* Full-height, invisible hover target per week. */}
+                          <rect
+                            x={x - (STEP - BAR_W) / 2}
+                            y={TOP}
+                            width={STEP}
+                            height={baseY - TOP}
+                            fill="transparent"
+                            onMouseEnter={() => setHoverWeek(i)}
+                          />
                         </g>
                       );
                     })}
@@ -404,8 +430,51 @@ export default function StatsPage() {
                         strokeWidth={2.5}
                         strokeLinejoin="round"
                         strokeLinecap="round"
+                        style={{ pointerEvents: "none" }}
                       />
                     )}
+                    {/* Hover tooltip */}
+                    {hv &&
+                      hoverWeek != null &&
+                      (() => {
+                        const wd = parseYmd(hv.week);
+                        const label = `${MONTHS[wd.getMonth()]} ${wd.getDate()}`;
+                        const value = `${hv.count} mastered`;
+                        const sub = `wk of ${label} · total ${hv.cumulative}`;
+                        const textW = Math.max(value.length * 6.5, sub.length * 5) + 16;
+                        const cx = hoverWeek * STEP + BAR_W / 2;
+                        const tx = Math.min(Math.max(cx - textW / 2, 0), Math.max(W - textW, 0));
+                        return (
+                          <g style={{ pointerEvents: "none" }}>
+                            <rect
+                              x={tx}
+                              y={0}
+                              width={textW}
+                              height={34}
+                              rx={8}
+                              className="fill-ink"
+                            />
+                            <text
+                              x={tx + textW / 2}
+                              y={14}
+                              textAnchor="middle"
+                              className="fill-white"
+                              style={{ fontSize: 11, fontWeight: 800 }}
+                            >
+                              {value}
+                            </text>
+                            <text
+                              x={tx + textW / 2}
+                              y={27}
+                              textAnchor="middle"
+                              className="fill-white/60"
+                              style={{ fontSize: 9, fontWeight: 700 }}
+                            >
+                              {sub}
+                            </text>
+                          </g>
+                        );
+                      })()}
                   </svg>
                 );
               })()}
